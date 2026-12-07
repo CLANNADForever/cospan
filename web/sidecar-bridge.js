@@ -5,6 +5,8 @@
   const initialConversationId = params.get('conversationId') || null;
   let currentWorkspace = params.get('workspace') || '';
   let currentConversationId = initialConversationId;
+  let selectedDirectory = '';
+  let mountedBoard;
   const listeners = new Set();
 
   function parseCssColorLuminance(rawColor) {
@@ -56,7 +58,10 @@
   function notifySubscribers() {
     for (const fn of listeners) {
       try {
-        fn({ workspaceLabel: currentWorkspace, sessionId: currentConversationId });
+        fn({
+          workspaceLabel: selectedDirectory || currentWorkspace,
+          sessionId: currentConversationId,
+        });
       } catch {
         /* ignore subscriber errors */
       }
@@ -115,42 +120,58 @@
     const container = document.getElementById('cospan-root');
     if (!container || !window.CospanBoard) return;
 
-    window.CospanBoard.mount(container, {
+    mountBoard(container);
+  }
+
+  function mountBoard(container, scope) {
+    const directory = selectedDirectory;
+    function workspaceQuery(q = new URLSearchParams()) {
+      if (directory) q.set('directory', directory);
+      else if (currentWorkspace) q.set('workspace', currentWorkspace);
+      return q;
+    }
+
+    mountedBoard = window.CospanBoard.mount(container, {
       host: 'agy',
       getInitialState() {
         return {
-          workspaceLabel: currentWorkspace,
+          workspaceLabel: directory || currentWorkspace,
           sessionId: currentConversationId,
+          directory,
+          scope,
         };
+      },
+      selectWorkspace(nextScope, nextDirectory = '') {
+        selectedDirectory = nextDirectory;
+        mountedBoard.destroy();
+        mountBoard(container, nextScope);
       },
       subscribe(onUpdate) {
         listeners.add(onUpdate);
         return () => listeners.delete(onUpdate);
       },
       fetchBoard({ scope }) {
-        const q = new URLSearchParams();
-        if (currentWorkspace) q.set('workspace', currentWorkspace);
+        const q = workspaceQuery();
         if (currentConversationId) q.set('conversationId', currentConversationId);
         if (scope) q.set('scope', scope);
         return fetchJson(`/api/board?${q.toString()}`, { headers: buildHeaders() });
       },
       fetchDetail(jobId) {
-        const q = new URLSearchParams({ id: jobId });
-        if (currentWorkspace) q.set('workspace', currentWorkspace);
+        const q = workspaceQuery(new URLSearchParams({ id: jobId }));
         return fetchJson(`/api/job?${q.toString()}`, { headers: buildHeaders() });
       },
       cancelJob(jobId) {
-        return fetchJson('/api/cancel', {
+        return fetchJson(`/api/cancel?${workspaceQuery()}`, {
           method: 'POST',
           headers: buildHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ workspace: currentWorkspace, id: jobId }),
+          body: JSON.stringify({ id: jobId }),
         });
       },
       deleteJob(jobId) {
-        return fetchJson('/api/delete', {
+        return fetchJson(`/api/delete?${workspaceQuery()}`, {
           method: 'POST',
           headers: buildHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ workspace: currentWorkspace, id: jobId }),
+          body: JSON.stringify({ id: jobId }),
         });
       },
     });

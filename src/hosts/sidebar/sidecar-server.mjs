@@ -102,6 +102,24 @@ function readJsonBody(req) {
   });
 }
 
+function requestWorkspace(url, fallback) {
+  const directory = url.searchParams.get('directory');
+  if (directory === null) {
+    return url.searchParams.get('workspace') || fallback || process.cwd();
+  }
+
+  const candidate = directory.trim();
+  if (
+    !path.isAbsolute(candidate) ||
+    !fs.statSync(candidate, { throwIfNoEntry: false })?.isDirectory()
+  ) {
+    throw Object.assign(new Error('Enter the absolute path to an existing folder.'), {
+      statusCode: 400,
+    });
+  }
+  return candidate;
+}
+
 function serveGetRoute(res, url, workspaceFallback) {
   if (url.pathname === '/') {
     sendResponse(res, 200, 'text/html; charset=utf-8', INDEX_HTML);
@@ -114,7 +132,7 @@ function serveGetRoute(res, url, workspaceFallback) {
     return true;
   }
   if (url.pathname === '/api/board') {
-    const workspace = url.searchParams.get('workspace') || workspaceFallback || process.cwd();
+    const workspace = requestWorkspace(url, workspaceFallback);
     const conv =
       url.searchParams.get('conversationId') || process.env.ANTIGRAVITY_CONVERSATION_ID || null;
     const board = listWorkspaceBoard(workspace, { callerSessionId: conv });
@@ -127,7 +145,7 @@ function serveGetRoute(res, url, workspaceFallback) {
       sendJson(res, 400, { ok: false, error: 'Missing job id' });
       return true;
     }
-    const workspace = url.searchParams.get('workspace') || workspaceFallback || process.cwd();
+    const workspace = requestWorkspace(url, workspaceFallback);
     const detail = readBoardJobDetail(workspace, id);
     sendJson(res, detail.ok ? 200 : 404, detail);
     return true;
@@ -152,8 +170,9 @@ async function handleJobActionRoute(req, res, url, workspaceFallback, action) {
     sendJson(res, 400, { ok: false, error: 'Missing job id' });
     return;
   }
-  const workspace =
-    body?.workspace || url.searchParams.get('workspace') || workspaceFallback || process.cwd();
+  const workspace = url.searchParams.has('directory')
+    ? requestWorkspace(url, workspaceFallback)
+    : body?.workspace || requestWorkspace(url, workspaceFallback);
   const result =
     action === 'delete' ? deleteBoardJob(workspace, id) : await cancelBoardJob(workspace, id);
   const status =
@@ -195,7 +214,10 @@ export function startSidecarServer({ port, token, workspaceFallback, quiet = fal
       }
       sendJson(res, 404, { ok: false, error: 'Not Found' });
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err?.message || 'Internal server error' });
+      sendJson(res, err?.statusCode || 500, {
+        ok: false,
+        error: err?.message || 'Internal server error',
+      });
     }
   });
 

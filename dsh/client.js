@@ -685,6 +685,21 @@ body[data-ds-dark-theme] .cospan-board,
   unicode-bidi: isolate;
 }
 
+.cospan-directory-form:not([hidden]) {
+  display: flex;
+  gap: 6px;
+}
+
+.cospan-directory-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--cospan-border);
+  border-radius: 6px;
+  background: var(--cospan-surface);
+  color: var(--cospan-ink);
+  padding: 4px 8px;
+}
+
 /* type filter: quiet text tabs, the active one sits on a hairline pill */
 .cospan-kind-tabs {
   display: inline-flex;
@@ -2943,6 +2958,9 @@ ol.cospan-md-list {
           tasksTitle: '委派任务',
           scopeSession: '本会话',
           scopeWorkspace: '工作区',
+          scopeDirectory: '其他目录',
+          directoryPath: '目录的绝对路径',
+          openDirectory: '查看',
           emptySessionTitle: '当前会话暂无委派任务',
           emptySessionSub: '同工作区其他会话仍有委派记录。',
           emptyWorkspaceTitle: '当前工作区暂无委派任务',
@@ -3017,6 +3035,9 @@ ol.cospan-md-list {
           tasksTitle: 'Tasks',
           scopeSession: 'Session',
           scopeWorkspace: 'Workspace',
+          scopeDirectory: 'Other folder',
+          directoryPath: 'Absolute folder path',
+          openDirectory: 'View',
           emptySessionTitle: 'No tasks in this session',
           emptySessionSub: 'Tasks delegated from other sessions exist in this workspace.',
           emptyWorkspaceTitle: 'No delegated tasks yet',
@@ -3713,8 +3734,8 @@ ol.cospan-md-list {
           lang: readSavedLang(),
           kind: readSavedKind(),
           capExpanded: readSavedCapOpen(),
-          scope: 'workspace',
-          userPinnedScope: false,
+          scope: initial.scope || 'workspace',
+          userPinnedScope: Boolean(initial.scope),
           lastAutoSessionId: initial.sessionId || null,
           workspace: initial.workspaceLabel || '',
           callerSessionId: initial.sessionId || null,
@@ -3832,6 +3853,34 @@ ol.cospan-md-list {
         const workspaceCountEl = el('span', 'cospan-seg-count', '0');
         workspaceBtn.append(workspaceBtnText, workspaceCountEl);
         segmented.append(sessionBtn, workspaceBtn);
+        const directoryBtn = el('button', 'cospan-seg-btn');
+        const directoryForm = el('form', 'cospan-directory-form');
+        const directoryInput = el('input', 'cospan-directory-input cospan-mono');
+        const directorySubmit = el('button', 'cospan-action-btn');
+        if (typeof adapter?.selectWorkspace === 'function') {
+          directoryBtn.type = 'button';
+          directoryBtn.setAttribute('role', 'tab');
+          directoryBtn.setAttribute('aria-controls', 'cospan-directory-form');
+          directoryForm.id = 'cospan-directory-form';
+          directoryForm.hidden = !initial.directory;
+          directoryInput.type = 'text';
+          directoryInput.required = true;
+          directoryInput.spellcheck = false;
+          directoryInput.value = initial.directory || '';
+          directorySubmit.type = 'submit';
+          directoryForm.append(directoryInput, directorySubmit);
+          segmented.appendChild(directoryBtn);
+
+          directoryBtn.addEventListener('click', () => {
+            directoryForm.hidden = false;
+            directoryInput.focus();
+          });
+          directoryForm.addEventListener('submit', (event) => {
+            event.preventDefault();
+            const directory = directoryInput.value.trim();
+            if (directory) adapter.selectWorkspace('directory', directory);
+          });
+        }
 
         const refreshBtn = el('button', 'cospan-icon-btn');
         refreshBtn.type = 'button';
@@ -3864,7 +3913,9 @@ ol.cospan-md-list {
         const errorBanner = el('div', 'cospan-error-banner');
         errorBanner.hidden = true;
         const listEl = el('div', 'cospan-task-list');
-        section.append(sectionBar, stripRow, errorBanner, listEl);
+        section.appendChild(sectionBar);
+        if (typeof adapter?.selectWorkspace === 'function') section.appendChild(directoryForm);
+        section.append(stripRow, errorBanner, listEl);
         scrollEl.append(capCard, section);
 
         const cardRecords = new Map();
@@ -3907,6 +3958,13 @@ ol.cospan-md-list {
           state.scope === 'session' ? state.groups.top.filter((j) => j.caller_match) : state.groups.top;
 
         function applyScopeSelection(nextScope, pinned) {
+          if (typeof adapter?.selectWorkspace === 'function') {
+            if (initial.directory) {
+              adapter.selectWorkspace(nextScope);
+              return;
+            }
+            directoryForm.hidden = true;
+          }
           state.scope = nextScope === 'session' ? 'session' : 'workspace';
           if (pinned) state.userPinnedScope = true;
           renderAll();
@@ -5673,12 +5731,22 @@ ol.cospan-md-list {
           const top = state.groups.top;
           setText(sessionBtnText, tr.scopeSession);
           setText(workspaceBtnText, tr.scopeWorkspace);
+          sessionCountEl.hidden = workspaceCountEl.hidden = Boolean(initial.directory);
           setText(sessionCountEl, String(top.filter((j) => j.caller_match).length));
           setText(workspaceCountEl, String(top.length));
           sessionBtn.dataset.active = String(state.scope === 'session');
           workspaceBtn.dataset.active = String(state.scope === 'workspace');
           sessionBtn.setAttribute('aria-selected', String(state.scope === 'session'));
           workspaceBtn.setAttribute('aria-selected', String(state.scope === 'workspace'));
+          if (typeof adapter?.selectWorkspace === 'function') {
+            const selected = state.scope === 'directory';
+            setText(directoryBtn, tr.scopeDirectory);
+            directoryBtn.dataset.active = String(selected);
+            directoryBtn.setAttribute('aria-selected', String(selected));
+            directoryInput.setAttribute('aria-label', tr.directoryPath);
+            directoryInput.placeholder = tr.directoryPath;
+            setText(directorySubmit, tr.openDirectory);
+          }
 
           refreshBtn.dataset.refreshing = String(state.manualRefreshing);
           refreshBtn.title = tr.refreshTip;
@@ -5895,7 +5963,7 @@ ol.cospan-md-list {
               state.userPinnedScope = false;
             }
             if (state.callerSessionId) state.lastAutoSessionId = state.callerSessionId;
-            if (!state.userPinnedScope) {
+            if (!state.userPinnedScope && !initial.directory) {
               const hasMatch = Boolean(state.callerSessionId) && state.jobs.some((j) => j.caller_match);
               state.scope = hasMatch ? 'session' : 'workspace';
             }

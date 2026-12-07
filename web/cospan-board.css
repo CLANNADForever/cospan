@@ -668,6 +668,21 @@ body[data-ds-dark-theme] .cospan-board,
   unicode-bidi: isolate;
 }
 
+.cospan-directory-form:not([hidden]) {
+  display: flex;
+  gap: 6px;
+}
+
+.cospan-directory-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--cospan-border);
+  border-radius: 6px;
+  background: var(--cospan-surface);
+  color: var(--cospan-ink);
+  padding: 4px 8px;
+}
+
 /* type filter: quiet text tabs, the active one sits on a hairline pill */
 .cospan-kind-tabs {
   display: inline-flex;

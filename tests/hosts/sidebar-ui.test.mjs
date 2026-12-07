@@ -18,7 +18,12 @@ import {
 import { startSidecarServer } from '../../src/hosts/sidebar/sidecar-server.mjs';
 import { buildDshClientBundle, syncDshClient } from '../../src/hosts/install/dsh-client-sync.mjs';
 import { FAKE_FILES, ROOT_DIR } from '../helpers/paths.mjs';
-import { loadDshClientModule, runCospanInHome, withTempWorkspace } from '../helpers/sidebar.mjs';
+import {
+  loadDshClientModule,
+  runCospanInHome,
+  withTempWorkspace,
+  withTempWorkspaces,
+} from '../helpers/sidebar.mjs';
 
 const { codex: FAKE_CODEX } = FAKE_FILES;
 
@@ -501,6 +506,56 @@ test('Antigravity sidecar enforces token auth and emits sidecar.json', async () 
       for (const key of Object.keys(pluginJson)) {
         assert.ok(allowedKeys.has(key), `unexpected plugin.json key: ${key}`);
       }
+    } finally {
+      await sidecar.close();
+    }
+  });
+});
+
+test('Antigravity sidecar queries and manages jobs in another directory', async () => {
+  await withTempWorkspaces(2, async ({ repos: [activeRepo, otherRepo] }) => {
+    const taskDir = path.join(otherRepo, 'project subfolder');
+    fs.mkdirSync(taskDir);
+    const id = 'codex-other-001';
+    updateState((state) => {
+      state.jobs.push({ id, target: 'codex', status: 'done', cwd: otherRepo });
+    }, otherRepo);
+
+    const sidecar = await startSidecarServer({
+      port: 0,
+      token: 'test-tok',
+      workspaceFallback: activeRepo,
+      quiet: true,
+    });
+    try {
+      const active = await (await fetch(`${sidecar.url}/api/board`)).json();
+      assert.equal(active.jobs.length, 0);
+      const directory = new URLSearchParams({ directory: taskDir });
+      const other = await (await fetch(`${sidecar.url}/api/board?${directory}`)).json();
+      assert.deepEqual(
+        other.jobs.map((job) => job.id),
+        [id]
+      );
+
+      const badDir = new URLSearchParams({ directory: path.join(taskDir, 'missing') });
+      assert.equal((await fetch(`${sidecar.url}/api/board?${badDir}`)).status, 400);
+      assert.equal((await fetch(`${sidecar.url}/api/board?directory=relative`)).status, 400);
+
+      const detailParams = new URLSearchParams({ directory: taskDir, id });
+      const detail = await fetch(`${sidecar.url}/api/job?${detailParams}`);
+      assert.equal(detail.status, 200);
+      assert.equal((await detail.json()).job_id, id);
+
+      const deleteUrl = `${sidecar.url}/api/delete?${detailParams}`;
+      assert.equal((await fetch(deleteUrl, { method: 'POST' })).status, 401);
+      const deleted = await fetch(deleteUrl, {
+        method: 'POST',
+        headers: { 'X-Sidecar-Token': 'test-tok' },
+      });
+      assert.equal(deleted.status, 200);
+      assert.equal((await deleted.json()).ok, true);
+      const after = await (await fetch(`${sidecar.url}/api/board?${directory}`)).json();
+      assert.equal(after.jobs.length, 0);
     } finally {
       await sidecar.close();
     }
